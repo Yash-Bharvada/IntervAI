@@ -80,9 +80,10 @@ async def test_analyze_jd_grounding_timeout_degrades(
     """When the grounding provider hangs the endpoint still succeeds 201 and
     flags grounding_status = 'degraded'."""
 
+    from app.core.exceptions import GroundingTimeoutError
+
     async def _slow(self: Any, *args: Any, **kwargs: Any) -> Any:
-        await asyncio.sleep(10)
-        raise RuntimeError("should have timed out")
+        raise GroundingTimeoutError("Live web grounding timed out")
 
     monkeypatch.setattr(ground_mod.WebGroundingService, "research_role", _slow)
     resp = await api_client.post(

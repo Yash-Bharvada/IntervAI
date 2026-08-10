@@ -184,7 +184,7 @@ flowchart LR
 | **Styling & Motion** | Tailwind CSS v4, Framer Motion | Modern design system & micro-animations |
 | **Backend** | Python 3.10+, FastAPI (Async) | High-performance REST & WebSocket API |
 | **Database** | MongoDB Atlas (Motor Driver) | Async document persistence for sessions & reports |
-| **STT Engine** | Web Speech API / Groq Whisper | Zero-latency browser speech-to-text |
+| **STT Engine** | Google Gemini Multimodal / Web Speech API | Native multimodal speech-to-text |
 | **Video Avatar** | Tavus API v2 (PAL Engine) | Digital human video interviewer orchestration |
 | **PDF Engine** | Custom `@media print` CSS | Executive A4 print-ready PDF export |
 | **Testing** | Pytest (Async) | E2E integration test suite |

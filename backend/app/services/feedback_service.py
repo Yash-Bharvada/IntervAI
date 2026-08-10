@@ -33,7 +33,7 @@ from app.models.schemas import (
     SectionScores,
     WeakPoint,
 )
-from app.services.llm_client import get_groq_client
+from app.services.llm_client import get_gemini_client
 from app.websockets.connection_manager import connection_manager
 
 log = get_logger(__name__)
@@ -233,7 +233,7 @@ async def _detect_resume_gaps(
     )
     if not needs_llm:
         return []
-    client = await get_groq_client()
+    client = await get_gemini_client()
     # Clip transcript to stay inside context windows.
     clip = transcript if len(transcript) < 8000 else transcript[:8000]
     user_prompt = (
@@ -284,7 +284,7 @@ async def _sentiment_pass(full_transcript: str) -> dict[str, Any]:
             "pacing_comment": "No transcript available to analyze.",
             "sentiment_summary": "No transcript available.",
         }
-    client = await get_groq_client()
+    client = await get_gemini_client()
     snippet = (
         full_transcript if len(full_transcript) < 6000 else full_transcript[:6000]
     )
@@ -321,7 +321,7 @@ async def _weak_point(
     question_text: str, candidate_text: str
 ) -> dict[str, str]:
     """Return a single {"issue", "suggested_answer"} dict via LLM."""
-    client = await get_groq_client()
+    client = await get_gemini_client()
     payload = await client.chat_completion_json(
         messages=[
             {"role": "system", "content": _WEAK_POINT_SYSTEM_PROMPT},

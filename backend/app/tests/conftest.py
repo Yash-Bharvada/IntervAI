@@ -175,7 +175,7 @@ async def mock_services(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[dict[
     }
     import json as _json
 
-    # --- Groq LLM ----------------------------------------------------
+    # --- Google Gemini LLM -------------------------------------------
     from app.services import llm_client as llm_mod
 
     async def _fake_chat(messages, *, temperature=0.2, max_tokens=1024, response_format=None, model=None, stream=False):
@@ -203,8 +203,6 @@ async def mock_services(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[dict[
                     "sentiment_summary": "Constructive, calm delivery.",
                 }
             elif "resume claims" in sys_text or "career coach" in sys_text:
-                # CHANGE 3 — resume gap judge: return an empty flags list by default.
-                # Tests that want gaps can monkeypatch this fixture inside their test.
                 out = {"flags": []}
             elif "weak point" in sys_text or "coaching" in sys_text or "suggested_answer" in sys_text:
                 out = {
@@ -216,7 +214,6 @@ async def mock_services(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[dict[
                     ),
                 }
             elif "recruiter parsing a candidate resume" in sys_text:
-                # CHANGE 1 — resume candidate profile parser.
                 out = {
                     "skills": ["Python", "FastAPI", "PostgreSQL", "Async I/O", "Docker", "System Design"],
                     "past_roles": [
@@ -249,6 +246,8 @@ async def mock_services(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[dict[
             await _fake_chat(messages, temperature=temperature, max_tokens=max_tokens, response_format={"type": "json_object"})
         )
 
+    monkeypatch.setattr(llm_mod.GeminiClient, "chat_completion", staticmethod(_fake_chat))
+    monkeypatch.setattr(llm_mod.GeminiClient, "chat_completion_json", staticmethod(_fake_chat_json))
     monkeypatch.setattr(llm_mod.GroqClient, "chat_completion", staticmethod(_fake_chat))
     monkeypatch.setattr(llm_mod.GroqClient, "chat_completion_json", staticmethod(_fake_chat_json))
 
@@ -256,6 +255,7 @@ async def mock_services(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[dict[
         history["stt_calls"].append({"bytes": len(audio_bytes), "filename": filename})
         return "I'd use asyncio.gather to run the two tasks concurrently and then aggregate their results."
 
+    monkeypatch.setattr(llm_mod.GeminiClient, "transcribe_audio", staticmethod(_fake_transcribe))
     monkeypatch.setattr(llm_mod.GroqClient, "transcribe_audio", staticmethod(_fake_transcribe))
 
     # --- TTS ---------------------------------------------------------

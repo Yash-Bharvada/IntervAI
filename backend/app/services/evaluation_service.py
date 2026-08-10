@@ -32,7 +32,7 @@ from structlog import get_logger
 
 from app.core.exceptions import EvaluationError
 from app.models.schemas import RubricScores
-from app.services.llm_client import get_groq_client
+from app.services.llm_client import get_gemini_client
 from app.websockets.connection_manager import InterviewSession
 
 log = get_logger(__name__)
@@ -153,7 +153,7 @@ async def evaluate_turn(
             details={"interview_id": interview_id, "turn_index": turn_index},
         )
 
-    client = await get_groq_client()
+    client = await get_gemini_client()
     log = get_logger().bind(interview_id=interview_id, turn_index=turn_index)
 
     judge_user_prompt = (

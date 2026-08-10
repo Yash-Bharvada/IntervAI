@@ -38,12 +38,27 @@ def _build_client(settings: Settings) -> AsyncIOMotorClient:
 async def open_mongo_connection() -> None:
     """Connect to MongoDB on application startup.
 
-    Idempotent: repeated calls are a no-op.  This allows tests as well as the
-    ``lifespan`` handler in ``main.py`` to call this function safely.
+    Idempotent: repeated calls are a no-op unless called from a different event loop.
     """
     global _client
+    import asyncio
+    try:
+        current_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        current_loop = None
+
+    if _client is not None:
+        try:
+            client_loop = getattr(_client, "get_io_loop", lambda: None)()
+            if client_loop is not None and current_loop is not None and client_loop != current_loop:
+                _client.close()
+                _client = None
+        except Exception:
+            _client = None
+
     if _client is not None:
         return
+
     settings = get_settings()
     _client = _build_client(settings)
     # Issue a cheap ping to surface bad credentials early rather than on the
@@ -67,11 +82,26 @@ async def close_mongo_connection() -> None:
 
 
 def get_mongo_client() -> AsyncIOMotorClient:
-    """Return the currently active MongoDB client (used by tests)."""
-    if _client is None:
-        raise RuntimeError(
-            "MongoDB client is not initialised. Call open_mongo_connection() first."
-        )
+    """Return the active MongoDB client for the current running event loop."""
+    global _client
+    import asyncio
+    try:
+        current_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        current_loop = None
+
+    if _client is not None:
+        try:
+            client_loop = getattr(_client, "get_io_loop", lambda: None)()
+            if client_loop is not None and current_loop is not None and client_loop != current_loop:
+                settings = get_settings()
+                return _build_client(settings)
+        except Exception:
+            pass
+        return _client
+
+    settings = get_settings()
+    _client = _build_client(settings)
     return _client
 
 

@@ -90,9 +90,14 @@ class ConnectionManager:
         if self._checkpoint_task is not None and not self._checkpoint_task.done():
             self._checkpoint_task.cancel()
             try:
-                await self._checkpoint_task
-            except asyncio.CancelledError:
+                loop = getattr(self._checkpoint_task, "get_loop", lambda: None)()
+                curr_loop = asyncio.get_running_loop()
+                if loop is None or loop == curr_loop:
+                    await self._checkpoint_task
+            except (asyncio.CancelledError, RuntimeError):
                 pass
+            finally:
+                self._checkpoint_task = None
 
     async def create_session(
         self,

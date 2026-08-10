@@ -29,7 +29,7 @@ from app.core.exceptions import VoicePipelineError
 
 log = get_logger(__name__)
 
-Provider = Literal["edge-tts", "elevenlabs", "huggingface"]
+Provider = Literal["edge-tts"]
 
 # Edge-TTS voice — neutral, professional female US English with low variance.
 EDGE_VOICE = "en-US-AriaNeural"
@@ -38,7 +38,7 @@ EDGE_VOLUME = "+0%"
 
 
 class TTSService:
-    """Async TTS wrapper supporting multiple providers."""
+    """Async TTS wrapper for standard neural speech synthesis."""
 
     def __init__(self) -> None:
         self._settings = get_settings()
@@ -49,7 +49,7 @@ class TTSService:
 
     @property
     def provider(self) -> Provider:
-        return self._settings.tts_provider  # type: ignore[return-value]
+        return "edge-tts"
 
     async def synthesize_stream(
         self,
@@ -57,27 +57,14 @@ class TTSService:
         *,
         voice_id: str | None = None,
     ) -> AsyncIterator[bytes]:
-        """Yield MP3 audio chunks for *text* as they become available.
-
-        The default chunk size is driven by the provider; the websocket
-        layer forwards whatever arrives so backpressure propagates to the
-        source of synthesis.
-        """
+        """Yield MP3 audio chunks for *text* as they become available."""
         if not text.strip():
             return
-        provider: Provider = self.provider
-        if provider == "edge-tts":
-            async for chunk in self._edge_tts_stream(text):
-                yield chunk
-        elif provider == "elevenlabs":
-            async for chunk in self._elevenlabs_stream(text, voice_id=voice_id):
-                yield chunk
-        else:  # huggingface
-            async for chunk in self._huggingface_stream(text):
-                yield chunk
+        async for chunk in self._edge_tts_stream(text):
+            yield chunk
 
     # ------------------------------------------------------------------
-    # Edge-TTS (default)
+    # Edge-TTS (Neural speech)
     # ------------------------------------------------------------------
     @retry(
         reraise=True,
@@ -106,81 +93,6 @@ class TTSService:
                 "Edge-TTS synthesis failed.",
                 details={"stage": "tts", "provider": "edge-tts"},
             ) from exc
-
-    # ------------------------------------------------------------------
-    # ElevenLabs
-    # ------------------------------------------------------------------
-    @retry(
-        reraise=True,
-        stop=stop_after_attempt(2),
-        wait=wait_random_exponential(multiplier=0.3, max=3),
-        retry=retry_if_exception_type(httpx.HTTPError),
-    )
-    async def _elevenlabs_stream(
-        self, text: str, *, voice_id: str | None
-    ) -> AsyncIterator[bytes]:
-        key = self._settings.elevenlabs_api_key
-        if not key:
-            raise VoicePipelineError(
-                "ELEVENLABS_API_KEY is not configured.",
-                details={"stage": "tts", "provider": "elevenlabs"},
-            )
-        vid = voice_id or self._settings.elevenlabs_voice_id
-        url = (
-            f"https://api.elevenlabs.io/v1/text-to-speech/{vid}/stream"
-            "?output_format=mp3_44100_128"
-        )
-        try:
-            resp = await self._http.post(
-                url,
-                headers={
-                    "xi-api-key": key,
-                    "Accept": "audio/mpeg",
-                },
-                json={
-                    "text": text,
-                    "model_id": "eleven_monolingual_v1",
-                    "voice_settings": {
-                        "stability": 0.55,
-                        "similarity_boost": 0.75,
-                    },
-                },
-            )
-            resp.raise_for_status()
-        except httpx.HTTPError as exc:
-            raise VoicePipelineError(
-                "ElevenLabs returned an error.",
-                details={"stage": "tts", "provider": "elevenlabs"},
-            ) from exc
-        async for chunk in resp.aiter_bytes(chunk_size=8192):
-            if chunk:
-                yield chunk
-
-    # ------------------------------------------------------------------
-    # HuggingFace Spaces fallback
-    # ------------------------------------------------------------------
-    async def _huggingface_stream(self, text: str) -> AsyncIterator[bytes]:
-        """Minimal HF fallback — blocks into one blob because the inference
-        API is stateless.  For true streaming, prefer ElevenLabs/Edge."""
-        key = self._settings.huggingface_api_key
-        if not key:
-            raise VoicePipelineError(
-                "HUGGINGFACE_API_KEY is not configured.",
-                details={"stage": "tts", "provider": "huggingface"},
-            )
-        try:
-            resp = await self._http.post(
-                "https://api-inference.huggingface.co/models/facebook/fastspeech2-en-ljspeech",
-                headers={"Authorization": f"Bearer {key}"},
-                content=text.encode("utf-8"),
-            )
-            resp.raise_for_status()
-        except httpx.HTTPError as exc:
-            raise VoicePipelineError(
-                "HuggingFace TTS returned an error.",
-                details={"stage": "tts", "provider": "huggingface"},
-            ) from exc
-        yield resp.content
 
 
 _singleton: TTSService | None = None

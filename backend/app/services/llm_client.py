@@ -1,13 +1,13 @@
-"""Async Groq LLM + Whisper STT client.
+"""Async 100% Google Gemini API LLM + Multimodal STT client.
 
-Wraps Groq's OpenAI-compatible inference endpoint so that service code can
-call a typed :func:`chat_completion` / :func:`transcribe_audio` instead of
-sprinkling raw ``httpx`` calls across the codebase.  Every call is wrapped
-in a timeout + single retry with exponential backoff via :mod:`tenacity`.
+Wraps Google Gemini API inference endpoints so that service code can call a typed
+:func:`chat_completion` / :func:`transcribe_audio` without raw httpx boilerplates.
+Every call is wrapped in a timeout + retry with exponential backoff via :mod:`tenacity`.
 """
 
 from __future__ import annotations
 
+import base64
 import json
 from typing import Any
 
@@ -26,19 +26,13 @@ from app.core.exceptions import VoicePipelineError
 log = get_logger(__name__)
 
 
-class GroqClient:
-    """Thin typed wrapper around the Groq JSON inference API."""
-
-    BASE_URL = "https://api.groq.com/openai/v1"
+class GeminiClient:
+    """Typed wrapper around Google Gemini API (LLM + Multimodal STT)."""
 
     def __init__(self) -> None:
         self._settings = get_settings()
         self._http = httpx.AsyncClient(
-            base_url=self.BASE_URL,
             timeout=httpx.Timeout(30.0, connect=5.0),
-            headers={
-                "Authorization": f"Bearer {self._settings.groq_api_key or ''}",
-            },
         )
 
     async def aclose(self) -> None:
@@ -63,62 +57,19 @@ class GroqClient:
         model: str | None = None,
         stream: bool = False,
     ) -> str | Any:
-        """Request a chat completion and return the string content (or the raw stream).
-
-        When *stream* is True the method returns the ``httpx.Response`` so the
-        caller can iterate SSE tokens itself; the caller is responsible for
-        closing it.  Otherwise the function returns a plain string and raises
-        :class:`VoicePipelineError` on malformed payloads.
-        """
+        """Request a completion from Google Gemini API and return the text content."""
         settings = get_settings()
         gemini_key = settings.gemini_api_key
-        groq_key = settings.groq_api_key
-
-        # Prefer Google Gemini API when GEMINI_API_KEY is available
-        if gemini_key:
-            target_model = model or settings.gemini_model or "gemini-2.5-flash"
-            headers = {"Authorization": f"Bearer {gemini_key}"}
-            body: dict[str, Any] = {
-                "model": target_model,
-                "messages": messages,
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-                "stream": stream,
-            }
-            if response_format is not None:
-                body["response_format"] = response_format
-
-            try:
-                async with httpx.AsyncClient(timeout=30.0) as gemini_http:
-                    resp = await gemini_http.post(
-                        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-                        json=body,
-                        headers=headers,
-                    )
-                    resp.raise_for_status()
-                    data = resp.json()
-                    return data["choices"][0]["message"]["content"]
-            except Exception as exc:
-                log.warning("gemini.llm.fallback", error=str(exc))
-                if not groq_key:
-                    raise VoicePipelineError(
-                        f"Google Gemini API call failed: {exc}",
-                        details={"stage": "llm", "model": target_model},
-                    ) from exc
-
-        # Fallback to Groq API
-        api_key = groq_key
-        if not api_key:
+        if not gemini_key:
             raise VoicePipelineError(
-                "Neither GEMINI_API_KEY nor GROQ_API_KEY is configured.",
+                "GEMINI_API_KEY is not configured.",
                 details={"stage": "llm"},
             )
-        model = model or settings.groq_model
-        if not model or "3.1-70b" in model or "8192" in model:
-            model = "llama-3.3-70b-versatile"
-        headers = {"Authorization": f"Bearer {api_key}"}
+
+        target_model = model or settings.gemini_model or "gemini-2.5-flash"
+        headers = {"Authorization": f"Bearer {gemini_key}"}
         body: dict[str, Any] = {
-            "model": model,
+            "model": target_model,
             "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,
@@ -127,31 +78,34 @@ class GroqClient:
         if response_format is not None:
             body["response_format"] = response_format
 
-        if stream:
-            return await self._http.post(
-                "/chat/completions", json=body, stream=True
-            )
-
-        resp = await self._http.post("/chat/completions", json=body)
         try:
+            resp = await self._http.post(
+                "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+                json=body,
+                headers=headers,
+            )
             resp.raise_for_status()
+            data = resp.json()
+            return data["choices"][0]["message"]["content"]
         except httpx.HTTPStatusError as exc:
             log.error(
-                "groq.llm.failed",
+                "gemini.llm.failed",
                 status=exc.response.status_code,
                 snippet=exc.response.text[:200],
             )
             raise VoicePipelineError(
-                f"Groq LLM returned HTTP {exc.response.status_code}.",
-                details={"stage": "llm", "model": model},
+                f"Google Gemini LLM returned HTTP {exc.response.status_code}.",
+                details={"stage": "llm", "model": target_model},
             ) from exc
-        data = resp.json()
-        try:
-            return data["choices"][0]["message"]["content"]
-        except (KeyError, IndexError) as exc:  # pragma: no cover - defensive
+        except (KeyError, IndexError) as exc:
             raise VoicePipelineError(
-                "Groq LLM returned an unexpected payload shape.",
-                details={"stage": "llm", "raw_keys": list(data.keys())},
+                "Google Gemini LLM returned an unexpected payload shape.",
+                details={"stage": "llm"},
+            ) from exc
+        except Exception as exc:
+            raise VoicePipelineError(
+                f"Google Gemini API call failed: {exc}",
+                details={"stage": "llm", "model": target_model},
             ) from exc
 
     async def chat_completion_json(
@@ -161,7 +115,7 @@ class GroqClient:
         temperature: float = 0.1,
         max_tokens: int = 1500,
     ) -> dict[str, Any]:
-        """Strongly-typed helper that requests JSON and parses it for you."""
+        """Strongly-typed helper that requests JSON from Gemini and parses it."""
         raw = await self.chat_completion(
             messages,
             temperature=temperature,
@@ -176,14 +130,14 @@ class GroqClient:
         try:
             return json.loads(raw)
         except json.JSONDecodeError as exc:
-            log.warning("groq.llm.not_json", snippet=raw[:200])
+            log.warning("gemini.llm.not_json", snippet=raw[:200])
             raise VoicePipelineError(
-                "Groq LLM produced invalid JSON output.",
+                "Google Gemini LLM produced invalid JSON output.",
                 details={"stage": "llm", "snippet": raw[:300]},
             ) from exc
 
     # ------------------------------------------------------------------
-    # Whisper speech-to-text
+    # Gemini Multimodal speech-to-text
     # ------------------------------------------------------------------
     @retry(
         reraise=True,
@@ -198,60 +152,94 @@ class GroqClient:
         filename: str = "audio.webm",
         language: str | None = None,
     ) -> str:
-        """Transcribe raw audio bytes to a plain text transcript."""
-        api_key = self._settings.groq_api_key
-        if not api_key:
+        """Transcribe raw audio bytes using Google Gemini Multimodal API."""
+        gemini_key = self._settings.gemini_api_key
+        if not gemini_key:
             raise VoicePipelineError(
-                "Groq API key is not configured — cannot transcribe audio.",
+                "GEMINI_API_KEY is not configured — cannot transcribe audio.",
                 details={"stage": "stt"},
             )
-        files = {"file": (filename, audio_bytes, "application/octet-stream")}
-        data = {"model": self._settings.groq_whisper_model}
-        if language is not None:
-            data["language"] = language
-        resp = await self._http.post(
-            "/audio/transcriptions",
-            data=data,
-            files=files,
-        )
+
+        mime_type = "audio/webm"
+        if filename.endswith(".wav"):
+            mime_type = "audio/wav"
+        elif filename.endswith(".mp3"):
+            mime_type = "audio/mp3"
+        elif filename.endswith(".ogg"):
+            mime_type = "audio/ogg"
+
+        b64_audio = base64.b64encode(audio_bytes).decode("utf-8")
+        target_model = self._settings.gemini_model or "gemini-2.5-flash"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:generateContent?key={gemini_key}"
+
+        prompt_text = "Transcribe the following audio recording verbatim into text. Return ONLY the transcribed text and nothing else."
+        if language:
+            prompt_text = f"Transcribe the following audio recording verbatim into {language} text. Return ONLY the transcribed text and nothing else."
+
+        body = {
+            "contents": [
+                {
+                    "parts": [
+                        {"text": prompt_text},
+                        {
+                            "inline_data": {
+                                "mime_type": mime_type,
+                                "data": b64_audio,
+                            }
+                        },
+                    ]
+                }
+            ]
+        }
+
+        resp = await self._http.post(url, json=body)
         try:
             resp.raise_for_status()
         except httpx.HTTPStatusError as exc:
             log.error(
-                "groq.stt.failed",
+                "gemini.stt.failed",
                 status=exc.response.status_code,
                 snippet=exc.response.text[:200],
             )
             raise VoicePipelineError(
-                f"Groq Whisper returned HTTP {exc.response.status_code}.",
+                f"Google Gemini Multimodal STT returned HTTP {exc.response.status_code}.",
                 details={"stage": "stt"},
             ) from exc
+
         payload = resp.json()
-        text = payload.get("text", "")
-        if not isinstance(text, str):
+        try:
+            candidates = payload.get("candidates", [])
+            parts = candidates[0]["content"]["parts"]
+            text = "".join(part.get("text", "") for part in parts).strip()
+            return text
+        except (KeyError, IndexError, TypeError) as exc:
             raise VoicePipelineError(
-                "Groq Whisper returned an unexpected payload shape.",
+                "Google Gemini Multimodal STT returned an unexpected payload shape.",
                 details={"stage": "stt"},
-            )
-        return text
+            ) from exc
 
 
-# Shared module-level singleton — created lazily on first import so that
-# tests can monkey-patch settings before the client is instantiated.
-_groq_client: GroqClient | None = None
+# Shared module-level singleton
+_gemini_client: GeminiClient | None = None
 
 
-async def get_groq_client() -> GroqClient:
-    """Return the shared :class:`GroqClient`, creating it on first use."""
-    global _groq_client
-    if _groq_client is None:
-        _groq_client = GroqClient()
-    return _groq_client
+async def get_gemini_client() -> GeminiClient:
+    """Return the shared :class:`GeminiClient`, creating it on first use."""
+    global _gemini_client
+    if _gemini_client is None:
+        _gemini_client = GeminiClient()
+    return _gemini_client
 
 
-async def close_groq_client() -> None:
+async def close_gemini_client() -> None:
     """Idempotent helper used by the shutdown hook (and tests)."""
-    global _groq_client
-    if _groq_client is not None:
-        await _groq_client.aclose()
-        _groq_client = None
+    global _gemini_client
+    if _gemini_client is not None:
+        await _gemini_client.aclose()
+        _gemini_client = None
+
+
+# Backward-compatibility aliases during transition
+GroqClient = GeminiClient
+get_groq_client = get_gemini_client
+close_groq_client = close_gemini_client

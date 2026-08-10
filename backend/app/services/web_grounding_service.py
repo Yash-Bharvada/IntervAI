@@ -32,7 +32,7 @@ from app.core.exceptions import GroundingTimeoutError
 
 log = get_logger(__name__)
 
-Provider = Literal["duckduckgo", "tavily", "huggingface"]
+Provider = Literal["duckduckgo"]
 
 
 @dataclass(slots=True)
@@ -87,7 +87,7 @@ class WebGroundingService:
         queries = [f"{job_title} interview questions experience 2025"]
         if company_name:
             queries.append(f"{company_name} {job_title} interview process")
-        provider = self._settings.web_grounding_provider
+        provider: Provider = "duckduckgo"
         timeout = self._settings.web_grounding_timeout_seconds
 
         try:
@@ -118,21 +118,14 @@ class WebGroundingService:
         )
 
     # ------------------------------------------------------------------
-    # Provider implementations
+    # Search implementation
     # ------------------------------------------------------------------
     async def _run_searches(
         self, provider: Provider, queries: list[str]
     ) -> list[GroundingSearchHit]:
         results: list[GroundingSearchHit] = []
-        if provider == "tavily":
-            for q in queries:
-                results.extend(await self._tavily_search(q))
-        elif provider == "duckduckgo":
-            for q in queries:
-                results.extend(await self._duckduckgo_search(q))
-        else:  # huggingface (stubbed — search is handled by Groq realtime tooling)
-            for q in queries:
-                results.extend(await self._duckduckgo_search(q))
+        for q in queries:
+            results.extend(await self._duckduckgo_search(q))
         # Deduplicate on URL to avoid bloating the context window with copies.
         seen: set[str] = set()
         deduped: list[GroundingSearchHit] = []

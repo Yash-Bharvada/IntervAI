@@ -41,44 +41,25 @@ class Settings(BaseSettings):
         description="Google Gemini model used for intelligent resume parsing, role grounding, rubric judging, and report generation.",
     )
 
-    # --- Groq --------------------------------------------------------------
-    groq_api_key: str | None = Field(
-        default=None,
-        description="API key for the Groq Cloud inference service.",
-    )
-    groq_model: str = Field(
-        default="llama-3.3-70b-versatile",
-        description="Default LLM used for interview questions and scoring.",
-    )
-    groq_whisper_model: str = Field(
-        default="whisper-large-v3",
-        description="Whisper variant used by Groq for speech-to-text.",
-    )
+    # --- Backward compatibility aliases ---
+    @property
+    def groq_api_key(self) -> str | None:
+        return self.gemini_api_key
+
+    @property
+    def groq_model(self) -> str:
+        return self.gemini_model
 
     # --- TTS ---------------------------------------------------------------
-    tts_provider: Literal["edge-tts", "elevenlabs", "huggingface"] = Field(
+    tts_provider: Literal["edge-tts"] = Field(
         default="edge-tts",
         description="Which backend synthesises voice audio.",
     )
-    elevenlabs_api_key: str | None = Field(
-        default=None,
-        description="ElevenLabs API key (required when tts_provider=elevenlabs).",
-    )
-    elevenlabs_voice_id: str = Field(
-        default="21m00Tcm4TlvDq8ikWAM",
-        description="ElevenLabs voice identifier for the interviewer.",
-    )
 
     # --- Web grounding -----------------------------------------------------
-    web_grounding_provider: Literal["duckduckgo", "tavily", "huggingface"] = (
-        Field(
-            default="duckduckgo",
-            description="Search provider that pulls live company/role info.",
-        )
-    )
-    tavily_api_key: str | None = Field(
-        default=None,
-        description="Tavily API key (required when web_grounding_provider=tavily).",
+    web_grounding_provider: Literal["duckduckgo"] = Field(
+        default="duckduckgo",
+        description="Search provider that pulls live company/role info.",
     )
 
     # --- Tavus (video interviewer, optional) -------------------------------

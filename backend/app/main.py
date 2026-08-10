@@ -45,6 +45,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     yield
     await connection_manager.stop()
     await close_tavus_client()
+    from app.services.llm_client import close_gemini_client
+    await close_gemini_client()
     await close_mongo_connection()
     stop_sweeper()
     log.info("app.stopped")

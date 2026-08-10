@@ -34,7 +34,7 @@ from app.models.schemas import (
     CandidateProfile,
     OnboardResponse,
 )
-from app.services.llm_client import get_groq_client
+from app.services.llm_client import get_gemini_client
 from app.services.resume_parsing_service import (
     build_candidate_highlights,
     parse_candidate_profile,
@@ -98,8 +98,8 @@ Return STRICT JSON with these keys only (no extra prose):
 
 
 async def _extract_jd_with_llm(request: AnalyzeJDRequest) -> dict[str, Any]:
-    """Invoke Groq LLM to return a structured parse of the JD."""
-    client = await get_groq_client()
+    """Invoke Google Gemini API to return a structured parse of the JD."""
+    client = await get_gemini_client()
     user_prompt = (
         f"Job Title: {request.job_title}\n\n"
         f"Job Description:\n{request.job_description}\n\n"
@@ -135,7 +135,7 @@ async def _summarize_grounding(
             f"across: {', '.join(parsed.get('core_competencies', [])[:5])}."
         )
     body = "\n".join(f"- [{h.title}] {h.snippet}" for h in grounding.hits)
-    client = await get_groq_client()
+    client = await get_gemini_client()
     text = await client.chat_completion(
         messages=[
             {"role": "system", "content": _GROUNDING_SUMMARY_SYSTEM},

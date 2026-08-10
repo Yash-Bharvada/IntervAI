@@ -25,7 +25,7 @@ from structlog import get_logger
 from app.core.config import get_settings
 from app.core.exceptions import ResumeParsingError
 from app.models.schemas import CandidateProfile
-from app.services.llm_client import get_groq_client
+from app.services.llm_client import get_gemini_client
 
 log = get_logger(__name__)
 
@@ -191,7 +191,7 @@ async def extract_resume_text(upload: UploadFile) -> tuple[str, str]:
 async def parse_candidate_profile(upload: UploadFile) -> CandidateProfile:
     """Full pipeline: validate, extract text, LLM -> CandidateProfile."""
     resume_text, ext = await extract_resume_text(upload)
-    client = await get_groq_client()
+    client = await get_gemini_client()
     # Clip very long resumes to a window the LLM can handle reliably.
     clip_len = 12_000
     clipped = resume_text if len(resume_text) <= clip_len else resume_text[:clip_len]

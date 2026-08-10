@@ -44,20 +44,13 @@ def _read_ws_frames_until(ws: TestClient, *, frame_types: set[str], limit: int =
     return frames
 
 
-async def test_websocket_rejects_unknown_interview(app_with_mocks: FastAPI) -> None:
+def test_websocket_rejects_unknown_interview(app_with_mocks: FastAPI) -> None:
     with TestClient(app_with_mocks) as http:
-        with http.websocket_connect(
-            "/api/v1/interviews/intv_doesnotexist000000000/stream"
-        ) as ws:
-            # Server should close the socket without sending frames.
-            got = []
-            try:
-                while True:
-                    got.append(ws.receive_text())
-            except Exception:  # noqa: BLE001
-                pass
-            # The server must not accept interviews without a role context matrix.
-            assert ws.client is None or len(got) == 0
+        with pytest.raises(Exception):
+            with http.websocket_connect(
+                "/api/v1/interviews/intv_doesnotexist000000000/stream"
+            ) as ws:
+                ws.receive_text()
 
 
 async def test_websocket_text_stream_happy_path(
@@ -68,8 +61,6 @@ async def test_websocket_text_stream_happy_path(
     """Exchange text frames over the websocket, assert we see the expected
     transcript + interviewer_text + audio + evaluation frames, and confirm
     the turn was persisted to turn_evaluations."""
-    # Reset the manager so housekeeping loop runs fresh.
-    await connection_manager.stop()
 
     with TestClient(app_with_mocks) as http:
         with http.websocket_connect(
@@ -119,6 +110,8 @@ async def test_websocket_text_stream_happy_path(
             assert ev["difficulty_after"] in {"easy", "medium", "hard"}
 
     # Turn evaluation must be persisted to mongo.
+    from app.core.database import open_mongo_connection
+    await open_mongo_connection()
     rows = await session_db.turn_evaluations.find(
         {"interview_id": seeded_interview}
     ).to_list(length=10)

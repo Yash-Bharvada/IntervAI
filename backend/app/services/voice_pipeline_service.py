@@ -27,7 +27,7 @@ from app.services.evaluation_service import (
     evaluate_turn,
     next_question_plan,
 )
-from app.services.llm_client import get_groq_client
+from app.services.llm_client import get_gemini_client
 from app.services.tts_service import get_tts_service
 from app.websockets.connection_manager import (
     InterviewSession,
@@ -38,7 +38,7 @@ log = get_logger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# Interviewer persona — consistent across all Groq calls
+# Interviewer persona — consistent across all Google Gemini calls
 # ---------------------------------------------------------------------------
 
 _INTERVIEWER_PERSONA = """You are a calm, professional human technical recruiter
@@ -76,7 +76,7 @@ class PipelineOutcome:
 
 
 async def run_stt(audio_bytes: bytes) -> str:
-    """Transcribe candidate audio using Groq Whisper.
+    """Transcribe candidate audio using Google Gemini Multimodal STT.
 
     Returns the transcript string or raises :class:`VoicePipelineError`.
     """
@@ -85,7 +85,7 @@ async def run_stt(audio_bytes: bytes) -> str:
             "Empty audio buffer submitted for transcription.",
             details={"stage": "stt"},
         )
-    client = await get_groq_client()
+    client = await get_gemini_client()
     try:
         text = await client.transcribe_audio(audio_bytes, filename="turn.webm")
     except VoicePipelineError:
@@ -152,7 +152,7 @@ async def generate_interviewer_reply(
         question_hint=hint,
         last_transcript=last_transcript,
     )
-    client = await get_groq_client()
+    client = await get_gemini_client()
     reply = await client.chat_completion(
         messages,
         temperature=0.4,
@@ -211,83 +211,82 @@ async def process_candidate_turn(
     settings = get_settings()
     log = get_logger().bind(interview_id=interview_id)
     try:
-        async with asyncio.timeout(settings.voice_pipeline_timeout_seconds):
-            session = await connection_manager.get_session(interview_id)
-            if session is None:
-                raise SessionStateError(
-                    "Interview session is not active.",
-                    details={"interview_id": interview_id},
-                )
-            role_ctx = await _fetch_role_context(db, interview_id)
+        session = await connection_manager.get_session(interview_id)
+        if session is None:
+            raise SessionStateError(
+                "Interview session is not active.",
+                details={"interview_id": interview_id},
+            )
+        role_ctx = await _fetch_role_context(db, interview_id)
 
-            # Stage 1: STT (or caller-supplied text override for tests).
-            if transcript_override is not None:
-                transcript = transcript_override
-            else:
-                transcript = await run_stt(audio_bytes)
-            log.info("stt.done", words=len(transcript.split()))
+        # Stage 1: STT (or caller-supplied text override for tests).
+        if transcript_override is not None:
+            transcript = transcript_override
+        else:
+            transcript = await run_stt(audio_bytes)
+        log.info("stt.done", words=len(transcript.split()))
 
-            # Stage 2: persist candidate turn, compute the question hint,
-            # then generate the interviewer reply.
-            is_first_turn = not any(t.role == "candidate" for t in session.turns)
-            if transcript:
-                turn_idx = session.record_turn("candidate", transcript)
-            else:
-                turn_idx = (
-                    len([t for t in session.turns if t.role == "candidate"])
-                )
+        # Stage 2: persist candidate turn, compute the question hint,
+        # then generate the interviewer reply.
+        is_first_turn = not any(t.role == "candidate" for t in session.turns)
+        if transcript:
+            turn_idx = session.record_turn("candidate", transcript)
+        else:
+            turn_idx = (
+                len([t for t in session.turns if t.role == "candidate"])
+            )
 
-            interviewer_text = await generate_interviewer_reply(
+        interviewer_text = await generate_interviewer_reply(
+            session=session,
+            role_context=role_ctx,
+            last_transcript=transcript or None,
+        )
+        session.record_turn("interviewer", interviewer_text)
+
+        # Stage 3: evaluation — runs AFTER the reply is generated so the
+        # candidate hears follow-ups without waiting for judge output.
+        evaluation_payload: dict[str, Any] | None = None
+        if transcript and not is_first_turn:
+            # Determine what question the candidate was answering.
+            question_text = _last_interviewer_prompt(session)
+            competencies = role_ctx.get("core_competencies", [])
+            scores, overall, before, after = await evaluate_turn(
+                interview_id=interview_id,
+                turn_index=turn_idx,
+                question_text=question_text,
+                candidate_text=transcript,
+                competencies=competencies,
                 session=session,
-                role_context=role_ctx,
-                last_transcript=transcript or None,
+                db=db,
             )
-            session.record_turn("interviewer", interviewer_text)
+            evaluation_payload = {
+                "turn_index": turn_idx,
+                "scores": scores.model_dump(),
+                "overall": round(overall, 2),
+                "difficulty_before": _DIFFICULTY_LABELS[before],
+                "difficulty_after": _DIFFICULTY_LABELS[after],
+            }
+        elif transcript and is_first_turn:
+            # Opener turn — just note that the difficulty stays at baseline.
+            baseline = role_ctx.get("difficulty_baseline", "medium")
+            evaluation_payload = {
+                "turn_index": turn_idx,
+                "scores": {"relevance": None, "technical_depth": None, "clarity": None},
+                "overall": None,
+                "difficulty_before": baseline,
+                "difficulty_after": baseline,
+            }
 
-            # Stage 3: evaluation — runs AFTER the reply is generated so the
-            # candidate hears follow-ups without waiting for judge output.
-            evaluation_payload: dict[str, Any] | None = None
-            if transcript and not is_first_turn:
-                # Determine what question the candidate was answering.
-                question_text = _last_interviewer_prompt(session)
-                competencies = role_ctx.get("core_competencies", [])
-                scores, overall, before, after = await evaluate_turn(
-                    interview_id=interview_id,
-                    turn_index=turn_idx,
-                    question_text=question_text,
-                    candidate_text=transcript,
-                    competencies=competencies,
-                    session=session,
-                    db=db,
-                )
-                evaluation_payload = {
-                    "turn_index": turn_idx,
-                    "scores": scores.model_dump(),
-                    "overall": round(overall, 2),
-                    "difficulty_before": _DIFFICULTY_LABELS[before],
-                    "difficulty_after": _DIFFICULTY_LABELS[after],
-                }
-            elif transcript and is_first_turn:
-                # Opener turn — just note that the difficulty stays at baseline.
-                baseline = role_ctx.get("difficulty_baseline", "medium")
-                evaluation_payload = {
-                    "turn_index": turn_idx,
-                    "scores": {"relevance": None, "technical_depth": None, "clarity": None},
-                    "overall": None,
-                    "difficulty_before": baseline,
-                    "difficulty_after": baseline,
-                }
-
-            # Stage 4: kick off the TTS iterator (lazy — caller drains it).
-            tts_iter = synthesize_chunks(interviewer_text)
-            return (
-                PipelineOutcome(
-                    transcript_text=transcript,
-                    interviewer_text=interviewer_text,
-                    evaluation=evaluation_payload,
-                ),
-                tts_iter,
-            )
+        # Stage 4: kick off the TTS iterator (lazy — caller drains it).
+        tts_iter = synthesize_chunks(interviewer_text)
+        return (
+            PipelineOutcome(
+                transcript_text=transcript,
+                interviewer_text=interviewer_text,
+                evaluation=evaluation_payload,
+            ),
+            tts_iter,
+        )
     except asyncio.TimeoutError as exc:
         raise VoicePipelineError(
             "Voice pipeline exceeded the per-turn timeout.",

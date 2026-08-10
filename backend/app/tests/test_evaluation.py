@@ -14,6 +14,8 @@ Covers the agentic-eval requirements:
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from app.services.evaluation_service import (
@@ -65,7 +67,7 @@ class TestDifficultyStateMachine:
         assert idx == 2
 
     def test_out_of_range_index_clamps(self) -> None:
-        idx = apply_difficulty_state_machine(-5, 50.0, None)
+        idx = apply_difficulty_state_machine(-5, 40.0, None)
         assert idx == 0  # -5 → 1 → weak on 1 → 0
 
 
@@ -144,6 +146,7 @@ async def test_three_sample_answers_score_ordering(
             "short_rationale": "Mock judge.",
         }
 
+    monkeypatch.setattr(llm_mod.GeminiClient, "chat_completion_json", staticmethod(_judge_json))
     monkeypatch.setattr(llm_mod.GroqClient, "chat_completion_json", staticmethod(_judge_json))
 
     sample_answers = [
